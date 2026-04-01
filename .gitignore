@@ -1,0 +1,9 @@
+# Office Temporary Files
+~$*.xls*
+*.tmp
+*.temp
+
+# Excel specifically
+*.xlk
+*.xlm
+*.xlsm.bak
