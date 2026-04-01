@@ -1,0 +1,182 @@
+import tkinter as tk
+from tkinter import filedialog, messagebox, ttk
+import pandas as pd
+import threading
+import os
+import platform
+
+class CrucePadronesApp:
+    def __init__(self, root):
+        self.root = root
+        self.root.title("Cruce de Padrones General")
+        self.root.geometry("550x420")
+        self.root.resizable(False, False)
+        
+        # Variables para las rutas
+        self.ruta_archivo_a = tk.StringVar()
+        self.ruta_archivo_b = tk.StringVar()
+        self.ruta_salida = tk.StringVar()
+
+        self.crear_interfaz()
+
+    def crear_interfaz(self):
+        style = ttk.Style()
+        style.theme_use('clam')
+        
+        main_frame = ttk.Frame(self.root, padding="20")
+        main_frame.pack(fill=tk.BOTH, expand=True)
+
+        lbl_titulo = ttk.Label(main_frame, text="Agente Cruce de DNIs", font=("Helvetica", 14, "bold"))
+        lbl_titulo.grid(row=0, column=0, columnspan=3, pady=(0, 20))
+
+        # --- Entradas ---
+        ttk.Label(main_frame, text="1. Archivo A (Consultas):").grid(row=1, column=0, sticky=tk.W, pady=5)
+        ttk.Entry(main_frame, textvariable=self.ruta_archivo_a, width=40, state='readonly').grid(row=1, column=1, padx=5, pady=5)
+        ttk.Button(main_frame, text="Buscar", command=self.seleccionar_archivo_a).grid(row=1, column=2, pady=5)
+
+        ttk.Label(main_frame, text="2. Archivo B (Padrón):").grid(row=2, column=0, sticky=tk.W, pady=5)
+        ttk.Entry(main_frame, textvariable=self.ruta_archivo_b, width=40, state='readonly').grid(row=2, column=1, padx=5, pady=5)
+        ttk.Button(main_frame, text="Buscar", command=self.seleccionar_archivo_b).grid(row=2, column=2, pady=5)
+
+        ttk.Label(main_frame, text="3. Guardar resultado en:").grid(row=3, column=0, sticky=tk.W, pady=5)
+        ttk.Entry(main_frame, textvariable=self.ruta_salida, width=40, state='readonly').grid(row=3, column=1, padx=5, pady=5)
+        ttk.Button(main_frame, text="Buscar", command=self.seleccionar_salida).grid(row=3, column=2, pady=5)
+
+        ttk.Separator(main_frame, orient=tk.HORIZONTAL).grid(row=4, column=0, columnspan=3, sticky="ew", pady=20)
+
+        self.btn_procesar = ttk.Button(main_frame, text="¡Iniciar Cruce de Datos!", command=self.iniciar_proceso)
+        self.btn_procesar.grid(row=5, column=0, columnspan=3, pady=10, ipadx=10, ipady=5)
+
+        self.progress_var = tk.DoubleVar()
+        self.progress_bar = ttk.Progressbar(main_frame, variable=self.progress_var, maximum=100)
+        self.progress_bar.grid(row=6, column=0, columnspan=3, sticky="ew", pady=(10, 5))
+        
+        self.lbl_estado = ttk.Label(main_frame, text="Listo para comenzar...", foreground="gray")
+        self.lbl_estado.grid(row=7, column=0, columnspan=3)
+
+    def seleccionar_archivo_a(self):
+        ruta = filedialog.askopenfilename(title="Seleccionar Archivo A (Consultas)", filetypes=[("Excel", "*.xlsx *.xls")])
+        if ruta: self.ruta_archivo_a.set(ruta)
+
+    def seleccionar_archivo_b(self):
+        ruta = filedialog.askopenfilename(title="Seleccionar Archivo B (Padrón)", filetypes=[("Excel", "*.xlsx *.xls")])
+        if ruta: self.ruta_archivo_b.set(ruta)
+
+    def seleccionar_salida(self):
+        ruta = filedialog.asksaveasfilename(title="Guardar Resultado", defaultextension=".xlsx", filetypes=[("Excel", "*.xlsx")], initialfile="Resultado_Cruce.xlsx")
+        if ruta: self.ruta_salida.set(ruta)
+
+    def actualizar_estado(self, mensaje, progreso=None):
+        self.lbl_estado.config(text=mensaje)
+        if progreso is not None:
+            self.progress_var.set(progreso)
+        self.root.update_idletasks()
+
+    def iniciar_proceso(self):
+        if not self.ruta_archivo_a.get() or not self.ruta_archivo_b.get() or not self.ruta_salida.get():
+            messagebox.showwarning("Faltan datos", "Por favor, selecciona los 3 archivos.")
+            return
+
+        self.btn_procesar.config(state=tk.DISABLED)
+        self.actualizar_estado("Iniciando...", 0)
+        threading.Thread(target=self.procesar_datos).start()
+
+    def procesar_datos(self):
+        try:
+            self.actualizar_estado("Analizando estructura del Padrón...", 5)
+            xls_b = pd.ExcelFile(self.ruta_archivo_b.get())
+            hojas_padron = xls_b.sheet_names
+            total_hojas = len(hojas_padron)
+            mapa_dnis = {}
+
+            for i, hoja in enumerate(hojas_padron):
+                self.actualizar_estado(f"Leyendo hoja: {hoja} ({i+1}/{total_hojas})...", 10 + (i / total_hojas * 50))
+                df_b = pd.read_excel(xls_b, sheet_name=hoja, usecols=[0], names=['DNI'])
+                df_b = df_b.dropna(subset=['DNI'])
+                df_b['DNI'] = df_b['DNI'].astype(str).str.replace(r'\.0$', '', regex=True).str.strip()
+                
+                for dni in df_b['DNI'].unique():
+                    if dni not in mapa_dnis:
+                        mapa_dnis[dni] = []
+                    mapa_dnis[dni].append(hoja)
+
+            self.actualizar_estado("Cargando Consultas...", 70)
+            df_a = pd.read_excel(self.ruta_archivo_a.get(), usecols=[0], names=['DNI'])
+            df_a_original = df_a['DNI'].copy()
+            df_a['DNI_str'] = df_a['DNI'].astype(str).str.replace(r'\.0$', '', regex=True).str.strip()
+
+            self.actualizar_estado("Cruzando información...", 85)
+            
+            # --- Agregamos la lista para la columna Cantidad ---
+            col_resultado, col_cantidad, col_donde = [], [], []
+            
+            # Contadores para el resumen PRO
+            encontrados = 0
+            no_encontrados = 0
+            vacios = 0
+
+            for dni in df_a['DNI_str']:
+                if pd.isna(dni) or dni == 'nan':
+                    col_resultado.append("Error: Fila Vacía")
+                    col_cantidad.append(0)
+                    col_donde.append("-")
+                    vacios += 1
+                elif dni in mapa_dnis:
+                    col_resultado.append("Aparece")
+                    col_cantidad.append(len(mapa_dnis[dni])) # Cuenta los elementos en la lista de hojas
+                    col_donde.append(", ".join(mapa_dnis[dni]))
+                    encontrados += 1
+                else:
+                    col_resultado.append("No aparece")
+                    col_cantidad.append(0)
+                    col_donde.append("-")
+                    no_encontrados += 1
+
+            self.actualizar_estado("Generando archivo final...", 95)
+            
+            # --- Insertamos la columna Cantidad en el DataFrame ---
+            df_resultado = pd.DataFrame({
+                'DNI': df_a_original, 
+                'Resultado': col_resultado, 
+                'Cantidad': col_cantidad, 
+                'Donde': col_donde
+            })
+            
+            # --- Personalizar metadatos del Excel ---
+            with pd.ExcelWriter(self.ruta_salida.get(), engine='openpyxl') as writer:
+                df_resultado.to_excel(writer, index=False, sheet_name='Resultados_Cruce')
+                
+                # Modificamos las propiedades del archivo
+                writer.book.properties.creator = "Sector Análisis de Datos"
+                writer.book.properties.title = "Reporte Automático de Padrones"
+
+            self.actualizar_estado("¡Proceso finalizado!", 100)
+            
+            # --- Mensaje de Resumen PRO ---
+            total = len(df_a_original)
+            resumen = (
+                f"El cruce ha finalizado correctamente.\n\n"
+                f"📊 RESUMEN ESTADÍSTICO:\n"
+                f"• Total consultados: {total}\n"
+                f"• DNIs encontrados: {encontrados}\n"
+                f"• DNIs NO encontrados: {no_encontrados}\n"
+                f"{f'• Filas vacías ignoradas: {vacios}' if vacios > 0 else ''}\n\n"
+                f"📂 Archivo guardado en:\n{self.ruta_salida.get()}"
+            )
+            messagebox.showinfo("¡Éxito!", resumen)
+
+            # --- Abrir carpeta automáticamente ---
+            carpeta_destino = os.path.dirname(self.ruta_salida.get())
+            if platform.system() == "Windows":
+                os.startfile(carpeta_destino)
+
+        except Exception as e:
+            self.actualizar_estado("Error en el proceso.", 0)
+            messagebox.showerror("Error", f"Ocurrió un error:\n{str(e)}")
+        finally:
+            self.btn_procesar.config(state=tk.NORMAL)
+
+if __name__ == "__main__":
+    root = tk.Tk()
+    app = CrucePadronesApp(root)
+    root.mainloop()
